@@ -1,4 +1,4 @@
-name: iOS Build (Simulator, unsigned)
+name: iOS Build (Simulator + unsigned IPA)
 
 # Manual only: Actions tab -> "iOS Build (Simulator, unsigned)" -> Run workflow
 on:
@@ -28,15 +28,14 @@ jobs:
       - name: Install XcodeGen
         run: brew install xcodegen
 
-      # Secrets.swift is git-ignored. Create a placeholder so the app compiles.
-      # No real key is needed just to build.
-      - name: Create placeholder Secrets.swift
+      # Secrets.swift is git-ignored. It is created here from the optional
+      # repository secret OPENAI_API_KEY (empty if not set: app builds but can't chat).
+      - name: Create Secrets.swift
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
         run: |
-          cat > ChatBot/Secrets.swift <<'SWIFT'
-          enum Secrets {
-              static let openAIKey = ""
-          }
-          SWIFT
+          printf 'enum Secrets {\n    static let openAIKey = "%s"\n}\n' "$OPENAI_API_KEY" > ChatBot/Secrets.swift
+          if [ -z "$OPENAI_API_KEY" ]; then echo "::warning::OPENAI_API_KEY secret not set - app will build but chat will fail"; fi
 
       - name: Generate Xcode project
         run: xcodegen generate
@@ -58,9 +57,41 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY=""
 
+      - name: Build (Release, real iPhone, no signing)
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -project ChatBot.xcodeproj \
+            -scheme ChatBot \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
+
+      # Zip the .app bundles themselves (not their contents), and pack the
+      # iPhone build as an unsigned .ipa (Payload/ChatBot.app).
+      - name: Package simulator app and IPA
+        run: |
+          mkdir -p out
+          (cd build/Build/Products/Debug-iphonesimulator && zip -qry "$GITHUB_WORKSPACE/iOSApp/out/ChatBot-simulator.zip" ChatBot.app)
+          mkdir -p ipa/Payload
+          cp -R build/Build/Products/Release-iphoneos/ChatBot.app ipa/Payload/
+          (cd ipa && zip -qry "$GITHUB_WORKSPACE/iOSApp/out/ChatBot-unsigned.ipa" Payload)
+          ls -lh out
+
       - name: Upload simulator app
         uses: actions/upload-artifact@v4
         with:
           name: ChatBot-simulator-app
-          path: iOSApp/build/Build/Products/Debug-iphonesimulator/ChatBot.app
+          path: iOSApp/out/ChatBot-simulator.zip
+          if-no-files-found: error
+
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: ChatBot-unsigned-ipa
+          path: iOSApp/out/ChatBot-unsigned.ipa
           if-no-files-found: error
