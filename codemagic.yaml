@@ -1,0 +1,45 @@
+workflows:
+  ios-simulator-build:
+    name: iOS Simulator Build (unsigned)
+    # No "triggering" section -> runs only when you click "Start new build".
+    instance_type: mac_mini_m2
+    max_build_duration: 30
+    environment:
+      xcode: latest
+    scripts:
+      - name: Install XcodeGen
+        script: brew install xcodegen
+
+      - name: Create placeholder Secrets.swift (real key is not in Git)
+        script: |
+          cat > iOSApp/ChatBot/Secrets.swift <<'SWIFT'
+          enum Secrets {
+              static let openAIKey = ""
+          }
+          SWIFT
+
+      - name: Generate Xcode project
+        script: cd iOSApp && xcodegen generate && xcodebuild -list -project ChatBot.xcodeproj
+
+      - name: Build (Debug, iOS Simulator, no signing)
+        script: |
+          set -o pipefail
+          cd iOSApp
+          xcodebuild build \
+            -project ChatBot.xcodeproj \
+            -scheme ChatBot \
+            -configuration Debug \
+            -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
+
+      - name: Zip app
+        script: |
+          cd iOSApp/build/Build/Products/Debug-iphonesimulator
+          zip -r "$CM_BUILD_DIR/ChatBot-simulator-app.zip" ChatBot.app
+
+    artifacts:
+      - ChatBot-simulator-app.zip
