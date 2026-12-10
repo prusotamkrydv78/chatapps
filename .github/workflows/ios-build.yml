@@ -1,0 +1,66 @@
+name: iOS Build (Simulator, unsigned)
+
+# Manual only: Actions tab -> "iOS Build (Simulator, unsigned)" -> Run workflow
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-ios:
+    runs-on: macos-15
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: iOSApp
+
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v4
+
+      # project.yml targets iOS 17 and uses iOS 17 SwiftUI APIs -> needs Xcode 15+.
+      - name: Select Xcode 16
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_16*.app | sort -V | tail -1)"
+          xcodebuild -version
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      # Secrets.swift is git-ignored. Create a placeholder so the app compiles.
+      # No real key is needed just to build.
+      - name: Create placeholder Secrets.swift
+        run: |
+          cat > ChatBot/Secrets.swift <<'SWIFT'
+          enum Secrets {
+              static let openAIKey = ""
+          }
+          SWIFT
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: List schemes
+        run: xcodebuild -list -project ChatBot.xcodeproj
+
+      - name: Build (Debug, iOS Simulator, no signing)
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -project ChatBot.xcodeproj \
+            -scheme ChatBot \
+            -configuration Debug \
+            -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
+
+      - name: Upload simulator app
+        uses: actions/upload-artifact@v4
+        with:
+          name: ChatBot-simulator-app
+          path: iOSApp/build/Build/Products/Debug-iphonesimulator/ChatBot.app
+          if-no-files-found: error
